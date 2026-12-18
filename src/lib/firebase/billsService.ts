@@ -53,6 +53,7 @@ export async function createBill(
     periodEnd: data.periodEnd,
     dueDate: data.dueDate,
     totalAmountCents: data.totalAmountCents,
+    currency: "mxn",
     attachmentPath: attachmentPath ?? null,
     status: "pending" as BillStatus,
     splitVersion: 0,

@@ -39,7 +39,8 @@ export async function getShareForResident(
   );
   const snap = await getDocs(q);
   if (snap.empty) return null;
-  const d = snap.docs[0];
+  const d = [...snap.docs].sort((a, b) =>
+    (Number(b.data().splitVersion) || 0) - (Number(a.data().splitVersion) || 0))[0];
   return { id: d.id, ...d.data() } as BillShare;
 }
 
@@ -132,10 +133,11 @@ export async function getPaymentsByUser(userId: string): Promise<Payment[]> {
 /**
  * Obtiene el pago asociado a una participación.
  */
-export async function getPaymentByShare(billShareId: string): Promise<Payment | null> {
+export async function getPaymentByShare(billShareId: string, userId: string): Promise<Payment | null> {
   const q = query(
     collection(db, "payments"),
-    where("billShareId", "==", billShareId)
+    where("billShareId", "==", billShareId),
+    where("userId", "==", userId)
   );
   const snap = await getDocs(q);
   if (snap.empty) return null;

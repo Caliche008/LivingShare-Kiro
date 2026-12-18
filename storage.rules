@@ -13,6 +13,13 @@ service firebase.storage {
       return request.auth.uid == uid;
     }
 
+    function isPropertyManager(propertyId) {
+      let property = firestore.get(/databases/(default)/documents/properties/$(propertyId)).data;
+      return isAuthenticated() &&
+        (property.ownerId == request.auth.uid ||
+          (property.managerIds is list && request.auth.uid in property.managerIds));
+    }
+
     function isValidImage() {
       return request.resource.contentType.matches('image/(jpeg|png|webp|gif)')
         && request.resource.size < 10 * 1024 * 1024; // máximo 10 MB
@@ -29,16 +36,16 @@ service firebase.storage {
     // Ruta: properties/{propertyId}/photos/{fileName}
     match /properties/{propertyId}/photos/{fileName} {
       allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && isValidImage();
-      allow delete: if isAuthenticated();
+      allow create, update: if isPropertyManager(propertyId) && isValidImage();
+      allow delete: if isPropertyManager(propertyId);
     }
 
     // ─── Fotos de habitaciones ─────────────────────────────────────────────
     // Ruta: properties/{propertyId}/rooms/{roomId}/photos/{fileName}
     match /properties/{propertyId}/rooms/{roomId}/photos/{fileName} {
       allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && isValidImage();
-      allow delete: if isAuthenticated();
+      allow create, update: if isPropertyManager(propertyId) && isValidImage();
+      allow delete: if isPropertyManager(propertyId);
     }
 
     // ─── Documentos de facturas ────────────────────────────────────────────
@@ -47,9 +54,10 @@ service firebase.storage {
     // Ruta también aceptada para adjuntos organizados por carpeta:
     //   bills/{propertyId}/attachments/{fileName}
     match /bills/{propertyId}/{allPaths=**} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && isValidBillAttachment();
-      allow delete: if isAuthenticated();
+      // Comprobantes sensibles: solo gestores de esta propiedad.
+      allow read: if isPropertyManager(propertyId);
+      allow create, update: if isPropertyManager(propertyId) && isValidBillAttachment();
+      allow delete: if isPropertyManager(propertyId);
     }
 
     // ─── Fotos de perfil ───────────────────────────────────────────────────

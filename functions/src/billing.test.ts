@@ -604,6 +604,22 @@ describe("createPaymentSession — autenticación", () => {
 });
 
 describe("createPaymentSession — autorización", () => {
+  test("rechaza una moneda solicitada distinta de la factura", async () => {
+    _state.bills.set("bill-currency", {
+      totalAmountCents: 5000, currency: "mxn", propertyId: "property-currency",
+    });
+    _state.shares.set("share-currency", {
+      billId: "bill-currency", residentId: "u-currency",
+      status: "pending", amountCents: 5000, splitVersion: 1,
+    });
+    await expect(createPaymentSession({
+      auth: { uid: "u-currency" },
+      data: { billId: "bill-currency", shareId: "share-currency",
+        successUrl: "http://x/success", cancelUrl: "http://x/cancel", currency: "usd" },
+    })).rejects.toMatchObject({ code: "invalid-argument" });
+    expect(mockStripeState.calls.checkoutCreate).toHaveLength(0);
+  });
+
   test("lanza permission-denied si el share no pertenece al usuario", async () => {
     _state.bills.set("bill-auth", {
       totalAmountCents: 5000,

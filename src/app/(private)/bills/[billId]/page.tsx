@@ -13,8 +13,10 @@ import { FUNCTIONS_ENABLED, FUNCTIONS_DISABLED_MESSAGE } from "@/lib/firebase/co
 import { getBill } from "@/lib/firebase/billsService";
 import {
   getSharesByBill,
+  getShareForResident,
   getPaymentByShare,
 } from "@/lib/firebase/billSplitService";
+import { getProperty } from "@/lib/firebase/propertiesService";
 import { getRoomsByProperty } from "@/lib/firebase/roomsService";
 import { formatCents } from "@/lib/domain/billSplit";
 import type { Bill, BillShare, Payment, SplitRule, ResidentSplitInput } from "@/types";
@@ -42,8 +44,7 @@ export default function BillDetailPage() {
   const [showSplit, setShowSplit] = useState(false);
   const [splitLoading, setSplitLoading] = useState(false);
 
-  const isManager =
-    profile?.roles?.includes("owner") || profile?.roles?.includes("admin");
+  const [isManager, setIsManager] = useState(false);
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -59,14 +60,19 @@ export default function BillDetailPage() {
       setBill(billData);
 
       // 2. Obtener participaciones existentes
-      const sharesData = await getSharesByBill(billId);
+      const property = await getProperty(billData.propertyId);
+      const manager = property?.ownerId === user.uid ||
+        Boolean(property?.managerIds?.includes(user.uid));
+      setIsManager(manager);
+      const ownShare = manager ? null : await getShareForResident(billId, user.uid);
+      const sharesData = manager ? await getSharesByBill(billId) : ownShare ? [ownShare] : [];
       setShares(sharesData);
 
       // 3. Obtener pagos para cada participación
       const paymentMap: Record<string, Payment | null> = {};
       await Promise.all(
         sharesData.map(async (s) => {
-          paymentMap[s.id] = await getPaymentByShare(s.id);
+          paymentMap[s.id] = s.residentId === user.uid ? await getPaymentByShare(s.id, user.uid) : null;
         })
       );
       setPayments(paymentMap);
@@ -223,16 +229,25 @@ export default function BillDetailPage() {
                   </p>
                 )}
               </div>
-              {bill.attachmentPath && (
-                <a
-                  href={bill.attachmentPath}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex flex-col items-center text-indigo-600 hover:text-indigo-800"
-                >
+              {isManager && bill.attachmentPath?.startsWith(`bills/${bill.propertyId}/`) && (
+                <button type="button" onClick={async () => {
+                  try {
+                    const { ref, getBlob } = await import("firebase/storage");
+                    const { getFirebaseStorage } = await import("@/lib/firebase/config");
+                    const blob = await getBlob(ref(getFirebaseStorage(), bill.attachmentPath!), 20 * 1024 * 1024);
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download = "comprobante";
+                    link.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  } catch {
+                    setError("No se pudo descargar el comprobante privado.");
+                  }
+                }} className="flex flex-col items-center text-indigo-600 hover:text-indigo-800">
                   <span className="text-2xl">📄</span>
-                  <span className="text-xs">Ver comprobante</span>
-                </a>
+                  <span className="text-xs">Descargar comprobante</span>
+                </button>
               )}
             </div>
           </div>

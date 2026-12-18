@@ -35,14 +35,15 @@ export default function NewBillPage() {
       if (attachmentFile) {
         try {
           const { getFirebaseStorage } = await import("@/lib/firebase/config");
-          const { ref, uploadBytes, getDownloadURL } = await import("firebase/storage");
+          const { ref, uploadBytes } = await import("firebase/storage");
           const storage = getFirebaseStorage();
           const storageRef = ref(
             storage,
             `bills/${propertyId}/${Date.now()}_${attachmentFile.name}`
           );
           await uploadBytes(storageRef, attachmentFile);
-          attachmentPath = await getDownloadURL(storageRef);
+          // Guardar una ruta privada, no un enlace bearer de descarga permanente.
+          attachmentPath = storageRef.fullPath;
         } catch (uploadErr) {
           console.warn("No se pudo subir el comprobante; se guarda la factura sin adjunto", uploadErr);
         }

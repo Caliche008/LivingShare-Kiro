@@ -350,7 +350,7 @@ describe("billSplitService.getPaymentByShare", () => {
   test("retorna null si no hay pago para la participación", async () => {
     mockGetDocs.mockResolvedValueOnce({ empty: true, docs: [] });
 
-    const result = await getPaymentByShare(SHARE_ID);
+    const result = await getPaymentByShare(SHARE_ID, RESIDENT_ID);
     expect(result).toBeNull();
   });
 
@@ -369,7 +369,7 @@ describe("billSplitService.getPaymentByShare", () => {
       docs:  [{ id: "pay-001", data: () => payment }],
     });
 
-    const result = await getPaymentByShare(SHARE_ID);
+    const result = await getPaymentByShare(SHARE_ID, RESIDENT_ID);
     expect(result).not.toBeNull();
     expect(result?.status).toBe("paid");
     expect(result?.amountCents).toBe(125000);

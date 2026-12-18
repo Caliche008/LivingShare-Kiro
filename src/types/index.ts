@@ -144,6 +144,8 @@ export interface Bill {
   dueDate: string;
   totalAmountCents: number; // en centavos
   attachmentPath?: string;
+  currency?: "mxn";
+  residentIds?: string[]; // Solo Cloud Functions asignan participantes.
   status: BillStatus;
   createdBy: string;
   splitVersion?: number; // incrementa con cada nuevo reparto

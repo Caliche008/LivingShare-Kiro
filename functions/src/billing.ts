@@ -285,6 +285,7 @@ export const calculateBillSplit = onCall(
       batch.update(db.collection("bills").doc(billId), {
         status:      "split",
         splitVersion: newVersion,
+        residentIds: [...new Set(shares.map((share) => share.residentId))],
         updatedAt:   admin.firestore.FieldValue.serverTimestamp(),
       });
 
@@ -354,7 +355,7 @@ export const createPaymentSession = onCall(
         throw new HttpsError("unauthenticated", "Debes estar autenticado");
       }
 
-      const { billId, shareId, successUrl, cancelUrl, currency = "mxn" } = request.data;
+      const { billId, shareId, successUrl, cancelUrl, currency: requestedCurrency } = request.data;
       const uid    = request.auth.uid;
       const stripe = getStripe(STRIPE_SECRET_KEY.value());
 
@@ -383,6 +384,18 @@ export const createPaymentSession = onCall(
       const billSnap = await db.collection("bills").doc(billId).get();
       if (!billSnap.exists) throw new HttpsError("not-found", "Factura no encontrada");
       const bill = billSnap.data()!;
+      // Moneda de la factura, no del dispositivo. Se conserva MXN para registros
+      // históricos: convertir importes exige una migración de producto explícita.
+      const currency = bill.currency ?? "mxn";
+      if (currency !== "mxn" || (requestedCurrency !== undefined && requestedCurrency !== currency)) {
+        throw new HttpsError("invalid-argument", "La moneda debe coincidir con la factura");
+      }
+      if (!Number.isSafeInteger(share.amountCents) || share.amountCents <= 0) {
+        throw new HttpsError("failed-precondition", "Importe de participación inválido");
+      }
+      if (bill.splitVersion !== undefined && bill.splitVersion !== share.splitVersion) {
+        throw new HttpsError("failed-precondition", "El reparto ya no está vigente");
+      }
 
       // 5. Idempotencia: devolver sesión existente si ya está activa
       const existingSnap = await db

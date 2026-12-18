@@ -32,12 +32,10 @@ service cloud.firestore {
          (property.managerIds is list && request.auth.uid in property.managerIds));
     }
 
-    function isPropertyResident(propertyId) {
-      // Un residente de la propiedad tiene al menos un share de una factura de esa propiedad.
-      // Para simplificar, cualquier usuario autenticado con rol 'resident' puede leer
-      // las facturas de propiedades donde tenga participaciones. La restricción fina
-      // se hace consultando el billId en las shares.
-      return isAuthenticated() && hasRole('resident');
+    // El listado se escribe exclusivamente por Cloud Functions al confirmar el reparto.
+    function isBillParticipant(bill) {
+      return isAuthenticated() && bill.get('residentIds', []) is list &&
+        request.auth.uid in bill.get('residentIds', []);
     }
 
     function getBillPropertyId(billId) {
@@ -47,7 +45,9 @@ service cloud.firestore {
     // ─── Usuarios ──────────────────────────────────────────────────────────
     match /users/{userId} {
       allow read: if isAuthenticated() && isOwner(userId);
-      allow create: if isAuthenticated() && isOwner(userId);
+      allow create: if isAuthenticated() && isOwner(userId)
+        && request.resource.data.uid == userId
+        && request.resource.data.roles == ['resident'];
       allow update: if isAuthenticated() && isOwner(userId)
         && !('roles' in request.resource.data.diff(resource.data).affectedKeys());
       allow delete: if false;
@@ -63,13 +63,14 @@ service cloud.firestore {
     // ─── Propiedades ───────────────────────────────────────────────────────
     match /properties/{propertyId} {
       allow read: if isAuthenticated();
-      // Un usuario autenticado puede crear una propiedad siempre que se registre
-      // a si mismo como ownerId (se convierte en duenno de lo que crea), o si ya
-      // tiene el rol 'owner'. Esto evita bloquear el flujo cuando el usuario aun
-      // no tiene roles asignados por una Cloud Function.
+      // El propietario inicial debe ser el usuario autenticado.
       allow create: if isAuthenticated() &&
-        (request.resource.data.ownerId == request.auth.uid || hasRole('owner'));
-      allow update: if isPropertyManager(propertyId);
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.managerIds == [];
+      allow update: if isPropertyManager(propertyId) &&
+        request.resource.data.ownerId == resource.data.ownerId &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['managerIds']) ||
+          request.auth.uid == resource.data.ownerId);
       allow delete: if false;
 
       // ─── Habitaciones (subcolección) ─────────────────────────────────
@@ -101,19 +102,31 @@ service cloud.firestore {
 
     // ─── Facturas ──────────────────────────────────────────────────────────
     match /bills/{billId} {
-      // Lectura: administradores/propietarios de la propiedad
-      // O residentes autenticados (acceso fino controlado por shares)
+      // Los residentes solo leen las facturas en las que participan explícitamente.
       allow read: if isAuthenticated() &&
-        (isPropertyManager(resource.data.propertyId) ||
-         isPropertyResident(resource.data.propertyId));
+        (isPropertyManager(resource.data.propertyId) || isBillParticipant(resource.data));
 
-      // Creación: solo administradores/propietarios de la propiedad
+      // No se permite al cliente asignar participantes ni estados de pago.
       allow create: if isAuthenticated() &&
-        isPropertyManager(request.resource.data.propertyId);
+        isPropertyManager(request.resource.data.propertyId) &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.splitVersion == 0 &&
+        request.resource.data.currency == 'mxn' &&
+        request.resource.data.totalAmountCents is int &&
+        request.resource.data.totalAmountCents > 0 &&
+        !request.resource.data.keys().hasAny(['residentIds']);
 
-      // Actualización: solo administradores — los residentes no pueden modificar facturas
+      // Un reparto confirmado es inmutable desde el cliente.
       allow update: if isAuthenticated() &&
-        isPropertyManager(resource.data.propertyId);
+        isPropertyManager(resource.data.propertyId) &&
+        resource.data.status == 'pending' &&
+        request.resource.data.totalAmountCents is int &&
+        request.resource.data.totalAmountCents > 0 &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'serviceType', 'provider', 'periodStart', 'periodEnd', 'dueDate',
+          'totalAmountCents', 'attachmentPath', 'updatedAt'
+        ]);
 
       allow delete: if false;
 
@@ -144,7 +157,7 @@ service cloud.firestore {
 
     // ─── Auditoría ─────────────────────────────────────────────────────────
     match /auditLogs/{logId} {
-      allow read: if hasRole('owner') || hasRole('admin');
+      allow read: if isAuthenticated() && resource.data.actorId == request.auth.uid;
       // Un usuario autenticado puede registrar auditoria a su propio nombre
       // (actorId == su uid). Esto permite que los servicios del cliente dejen
       // traza sin depender de Cloud Functions. No se puede modificar ni borrar.
